@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QB Ranker</title>
+<style>
+  :root { --bg: #0f1420; --panel: #182033; --card: #222c45; --accent: #4f8cff; --text: #e8ecf5; --muted: #8a94ad; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0 auto 0 0; }
+  .stat { font-size: 13px; color: var(--muted); }
+  .stat b { color: var(--text); font-size: 16px; display: block; }
+  label.toggle { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; background: #2f3a58; color: var(--text); }
+  button:hover:not(:disabled) { background: #3b4870; }
+  button:disabled { opacity: .4; cursor: default; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; padding: 24px; }
+  #arena { text-align: center; }
+  #question, .title { font-size: 22px; margin: 24px 0; }
+  #cards { display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; }
+  .card { width: 220px; padding: 16px 16px 20px; background: var(--card); border: 2px solid transparent; border-radius: 14px; font-size: 22px; font-weight: 600; }
+  .card:hover { border-color: var(--accent); background: #2a3657; }
+  .card img { display: block; width: 100%; height: 240px; object-fit: cover; object-position: top; border-radius: 10px; margin-bottom: 14px; background: #10162a; }
+  .card small { display: block; margin-top: 12px; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 24px; }
+  aside { background: var(--panel); border-radius: 12px; padding: 16px; max-height: calc(100vh - 140px); overflow: auto; }
+  aside h2 { font-size: 15px; margin: 0 0 8px; }
+  ol { margin: 0; padding-left: 28px; }
+  li { padding: 2px 0; }
+  li.new { color: var(--accent); font-weight: 600; }
+  #ranked li { border-radius: 6px; padding: 3px 6px; user-select: none; -webkit-user-select: none; display: list-item; }
+  #ranked .handle { cursor: grab; touch-action: none; color: var(--muted); padding: 0 8px 0 2px; }
+  #ranked li.dragging { background: #2a3657; }
+  #ranked li:hover { background: #222c45; }
+  #ranked li.drop-above { box-shadow: inset 0 2px 0 var(--accent); }
+  #ranked li.drop-below { box-shadow: inset 0 -2px 0 var(--accent); }
+  aside .sub { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+  #done { display: none; }
+  #done ol { text-align: left; display: inline-block; columns: 2; column-gap: 48px; font-size: 17px; }
+  .bar { height: 6px; background: #2f3a58; border-radius: 3px; margin: 0 auto; max-width: 720px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+  @media (hover: none) { .hint { display: none; } .card:hover { border-color: transparent; background: var(--card); } }
+  @media (max-width: 760px) {
+    header { gap: 10px 16px; padding: 12px 14px; }
+    header h1 { flex-basis: 100%; font-size: 18px; }
+    .stat { font-size: 11px; }
+    .stat b { font-size: 14px; }
+    main { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 14px; }
+    #question, .title { font-size: 18px; margin: 14px 0; }
+    #cards { gap: 8px; flex-wrap: nowrap; }
+    .card { flex: 1 1 0; min-width: 0; max-width: 200px; padding: 8px 8px 10px; font-size: 15px; }
+    .card img { height: auto; aspect-ratio: 1; margin-bottom: 8px; }
+    .card small { display: none; }
+    aside { max-height: none; }
+    #done ol { columns: 1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>QB Ranker</h1>
+  <div class="stat">QB<b id="s-item"></b></div>
+  <div class="stat">Screens<b id="s-screens"></b></div>
+  <div class="stat">This screen<b id="s-mode"></b></div>
+  <div class="stat">Est. left<b id="s-left"></b></div>
+  <label class="toggle"><input type="checkbox" id="three-way"> 3-way mode</label>
+  <button id="undo" title="Undo (U)">Undo</button>
+  <button id="restart">Restart</button>
+</header>
+<main>
+  <section id="arena">
+    <div class="bar"><div id="progress"></div></div>
+    <div id="play">
+      <div id="question">Who's the better QB?</div>
+      <div id="cards"></div>
+      <div class="hint">Click a card or press its number. U undoes.</div>
+    </div>
+    <div id="done">
+      <div class="title" id="done-title">Your exact ranking</div>
+      <ol id="final"></ol>
+      <p><button id="copy">Copy list</button></p>
+    </div>
+  </section>
+  <aside>
+    <h2>Ranked so far</h2>
+    <p class="sub">Drag the ⠿ handle to reorder. Your order replaces any earlier picks it conflicts with.</p>
+    <ol id="ranked"></ol>
+  </aside>
+</main>
+<script>
+// Seed order: NFL.com QB Index, Week 11 2026 (#1-#32, minus Carson Beck, who is not in the 44),
+// with Lamar Jackson placed 3rd. The other 12 QBs NFL.com left out follow in alphabetical order.
+// Photos load from each QB's NFL.com roster headshot.
+(function (root) {
+  const QBS = [
+    'Joe Burrow',
+    'Brock Purdy',
+    'Lamar Jackson',
+    'Patrick Mahomes',
+    'Josh Allen',
+    'Dak Prescott',
+    'Trevor Lawrence',
+    'Jared Goff',
+    'Jordan Love',
+    'CJ Stroud',
+    'Kirk Cousins',
+    'Caleb Williams',
+    'Matthew Stafford',
+    'Deshaun Watson',
+    'Cameron Ward',
+    'Drake Maye',
+    'Drew Lock',
+    'Bryce Young',
+    'Jayden Daniels',
+    'JJ McCarthy',
+    'Bo Nix',
+    'Tyler Shough',
+    'Jacoby Brissett',
+    'Baker Mayfield',
+    'Aaron Rodgers',
+    'Geno Smith',
+    'Justin Herbert',
+    'Michael Penix',
+    'Fernando Mendoza',
+    'Kyle McCord',
+    'Joe Milton',
+    'Daniel Jones',
+    'Anthony Richardson',
+    'Jalen Hurts',
+    'Jameis Winston',
+    'Jaxson Dart',
+    'Kyler Murray',
+    'Mac Jones',
+    'Malik Willis',
+    'Mason Rudolph',
+    'Sam Darnold',
+    'Shedeur Sanders',
+    'Tommy DeVito',
+    'Tua Tagovailoa',
+  ];
+  const QB_IMAGES = {
+    "Joe Burrow": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/gnnvcgui1cijybukk2w7",
+    "Brock Purdy": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/xs2fyj1sqdgwvt9ihbri",
+    "Patrick Mahomes": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/wdckwtob1lybvkmxnf7p",
+    "Josh Allen": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/ynrhq9iv30ysjpwmrfdv",
+    "Dak Prescott": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/yvscmqq1qki8zfsemmcd",
+    "Trevor Lawrence": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/k9uzdernqkx7oquy7dkg",
+    "Jared Goff": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/kaicbot8qhzrvddilbtp",
+    "Jordan Love": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/thz8stjkbjwddxqnozi5",
+    "CJ Stroud": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/tt4zrtxlhifaljhj0rn7",
+    "Kirk Cousins": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/flrd5rbq2tiqee9qoddi",
+    "Caleb Williams": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/h4qs11kutwiw7whekmyt",
+    "Matthew Stafford": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/jwpkjfrkzufdyh8u1mg7",
+    "Deshaun Watson": "https://static.www.nfl.com/image/private/t_headshot_desktop/league/otfs2docj6eahaebo5xn",
+    "Cameron Ward": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/l7iuimdeqgmmhdzdhl67",
+    "Drake Maye": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/mkauzrg7vo8lfziigsbg",
+    "Drew Lock": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/vdixnkk1uglfpwowalf8",
+    "Bryce Young": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/vcvhmxvxw2a3armle0af",
+    "Jayden Daniels": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/gfz8k5onuqjrche9ogqc",
+    "JJ McCarthy": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/eeecyzrxuih3pv2sywvx",
+    "Bo Nix": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/zvo9xatffmqn9lnukpgk",
+    "Tyler Shough": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/vu51ogqu4i3abbwpj2fl",
+    "Jacoby Brissett": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/hcfyuh47s3um8k7gwq7z",
+    "Baker Mayfield": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/gjb8e69jtt1ffqf1afue",
+    "Aaron Rodgers": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/dypvakakxhccxs67tb0y",
+    "Geno Smith": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/q8wfqvmy7cwxdi35dtby",
+    "Justin Herbert": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/jnkspnntgebegzp4ghve",
+    "Michael Penix": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/mip4kogkqxwkkya6mvmh",
+    "Fernando Mendoza": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/umygvel2pumkyvxt3jm9",
+    "Kyle McCord": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/dyekrxw6yeuspzik5pg3",
+    "Joe Milton": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/q1lvxvmbqvuugstosnv1",
+    "Daniel Jones": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/rocs8jdvjublqbwproy0",
+    "Anthony Richardson": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/wrddeyklfcgk9qybgofq",
+    "Jalen Hurts": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/xow5yvxjeqa6witmofmp",
+    "Jameis Winston": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/e5qyxnibbyawi0pvfpjl",
+    "Jaxson Dart": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/n6uymxssgiicjmxkzxoc",
+    "Kyler Murray": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/qzoa3bglbgxpxcvjqzo1",
+    "Lamar Jackson": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/eno6s5qzl9grbfbfwhoa",
+    "Mac Jones": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/mbdwfwiuhl0ib5ajtmzq",
+    "Malik Willis": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/earybrx24kkhnk4innsw",
+    "Mason Rudolph": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/oadtxde6hxz1jgrs618o",
+    "Sam Darnold": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/fyay8vruj0cqmhopufzk",
+    "Shedeur Sanders": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/joe08hz6to2madpko8zl",
+    "Tommy DeVito": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/kpw2uxlkjkqxd7ksychq",
+    "Tua Tagovailoa": "https://static.www.nfl.com/image/upload/t_headshot_desktop/league/ofdaeqinzmboli54fyis",
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = QBS;
+  else {
+    root.QBS = QBS;
+    root.QB_IMAGES = QB_IMAGES;
+  }
+})(this);
+</script>
+<script>
+// Consensus-seeded insertion sort with adaptive pick-the-best screens of 2 or 3 QBs.
+//
+// QBs join the ranked list one at a time (the "active" QB). By default they join in a spread-out
+// order that starts mid-tier and jumps between high and low. Each active QB is placed by a binary
+// search that splits at the probability median around the slot the consensus predicts. The older
+// galloping search (start at the predicted slot, gallop up or down, then bisect) stays available. In 3-way mode a screen can also
+// carry a QB that is waiting its turn; it picks up facts early, which narrow its range later.
+// Every answer goes into a transitively closed relation table, so a settled pair is never asked
+// again and the final list is exact. A hand reorder of the ranked list replaces the facts between
+// those QBs.
+(function (root) {
+  // First probe plus up to four doubling jumps, then plain binary search.
+  const MAX_GALLOP_PROBES = 5;
+  // A QB shown on the last screen counts as this many consensus spots farther away when picking
+  // the third card, so the same trio does not repeat back to back.
+  const RECENT = 1;
+  const NEAR = 4;
+
+  /**
+   * opts.threeWay: start in 3-way mode. opts.order: 'spread' (default) or 'consensus'.
+   * opts.search: 'weighted' (default) or 'gallop'.
+   */
+  function create(consensus, opts) {
+    const n = consensus.length;
+    const order = opts && opts.order === 'consensus' ? consensus.map((_, i) => i) : spreadOrder(n);
+    const state = {
+      items: consensus.slice(),
+      order,
+      above: Array.from({ length: n }, () => []),
+      below: Array.from({ length: n }, () => []),
+      ranked: [order[0]],
+      pos: Math.min(1, n),
+      phase: 'START',
+      lo: 0,
+      hi: 1,
+      start: 0,
+      gallopOffset: 1,
+      gallopProbes: 0,
+      screens: 0,
+      seenAt: {},
+      picks: [],
+      search: opts && opts.search === 'gallop' ? 'gallop' : 'weighted',
+      predicted: 0,
+      drift: 0,
+      driftCount: 0,
+      threeWay: !!(opts && opts.threeWay),
+    };
+    if (n > 1) activate(state);
+    return { state, history: [] };
+  }
+
+  function isDone(engine) {
+    return engine.state.pos >= engine.state.items.length;
+  }
+
+  /** Returns the next screen: { phase, kind: 2 | 3, options: [names] }, or null when finished. */
+  function prompt(engine) {
+    const s = engine.state;
+    if (isDone(engine)) return null;
+    const ids = screenIds(s);
+    return { phase: s.phase, kind: ids.length, options: ids.map((i) => s.items[i]) };
+  }
+
+  function answer(engine, winnerName) {
+    const s = engine.state;
+    const ids = screenIds(s);
+    const winner = ids.find((i) => s.items[i] === winnerName);
+    if (winner === undefined) throw new Error('Invalid pick: ' + winnerName);
+    engine.history.push(JSON.parse(JSON.stringify(s)));
+    s.screens++;
+    ids.forEach((i) => (s.seenAt[i] = s.screens));
+    ids.filter((i) => i !== winner).forEach((loser) => {
+      s.picks.push([winner, loser]);
+      addBeats(s, winner, loser);
+    });
+    advance(s);
+  }
+
+  /**
+   * Replaces the ranked-so-far list with a hand-made order. That order wins: any earlier pick that
+   * now contradicts it is dropped, so QBs still waiting may get asked about those pairs again.
+   */
+  function reorder(engine, names) {
+    const s = engine.state;
+    const ids = names.map((n) => s.items.indexOf(n));
+    const sorted = (a) => a.slice().sort((p, q) => p - q).join();
+    if (sorted(ids) !== sorted(s.ranked)) throw new Error('Reorder must use exactly the ranked QBs');
+    engine.history.push(JSON.parse(JSON.stringify(s)));
+    s.ranked = ids;
+    s.above = s.items.map(() => []);
+    s.below = s.items.map(() => []);
+    ids.slice(1).forEach((id, k) => addBeats(s, ids[k], id));
+    const ranked = new Set(ids);
+    s.picks = s.picks.filter(([w, l]) => {
+      if (ranked.has(w) && ranked.has(l)) return false;
+      if (s.above[w].includes(l)) return false;
+      addBeats(s, w, l);
+      return true;
+    });
+    if (!isDone(engine)) activate(s);
+  }
+
+  function undo(engine) {
+    if (!engine.history.length) return false;
+    const threeWay = engine.state.threeWay;
+    engine.state = engine.history.pop();
+    engine.state.threeWay = threeWay;
+    return true;
+  }
+
+  function setThreeWay(engine, on) {
+    engine.state.threeWay = !!on;
+  }
+
+  function ranking(engine) {
+    return engine.state.ranked.map((i) => engine.state.items[i]);
+  }
+
+  /** The QB being placed now (1-based) out of the total. */
+  function progress(engine) {
+    const s = engine.state;
+    return { current: Math.min(s.pos + 1, s.items.length), placed: s.ranked.length, total: s.items.length };
+  }
+
+  function estimateRemaining(engine) {
+    const s = engine.state;
+    const left = s.items.length - s.pos;
+    if (left <= 0) return 0;
+    const placed = s.pos - 1;
+    const avg = placed > 0 ? s.screens / placed : 2;
+    return Math.max(1, Math.round(avg * left));
+  }
+
+  function knows(s, a, b) {
+    return a === b || s.below[a].includes(b) || s.above[a].includes(b);
+  }
+
+  // ---- insertion order ----
+
+  /** Middle first, then the middles of each half, alternating high and low tiers. */
+  function spreadOrder(n) {
+    const out = [];
+    const queue = [[0, n]];
+    while (queue.length) {
+      const [a, b] = queue.shift();
+      if (a >= b) continue;
+      const m = Math.floor((a + b) / 2);
+      out.push(m);
+      queue.push([a, m], [m + 1, b]);
+    }
+    return out;
+  }
+
+  // ---- screen selection ----
+
+  function screenIds(s) {
+    const x = s.order[s.pos];
+    const r = s.ranked[probeIndex(s)];
+    const pair = [x, r];
+    if (!s.threeWay) return pair;
+    // A third card only helps when that QB still has an open question with both of these.
+    // Simulated runs show adding one whenever it is fresh beats any stricter rule. Take the waiting
+    // QB the consensus puts closest to the probe, since that matchup tells it the most.
+    let pick = null;
+    let bestScore = Infinity;
+    for (let k = s.pos + 1; k < s.items.length; k++) {
+      const y = s.order[k];
+      if (knows(s, y, x) || knows(s, y, r)) continue;
+      const score = Math.abs(y - r) + (lastSeen(s, y) >= s.screens - RECENT ? NEAR : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        pick = y;
+      }
+    }
+    return pick === null ? pair : [x, r, pick];
+  }
+
+  function lastSeen(s, i) {
+    return i in s.seenAt ? s.seenAt[i] : -1;
+  }
+
+  function probeIndex(s) {
+    if (s.search === 'weighted') return weightedProbe(s);
+    if (s.phase === 'START') return Math.min(Math.max(s.start, s.lo), s.hi - 1);
+    if (s.phase === 'UP') return Math.max(s.lo, s.hi - s.gallopOffset);
+    if (s.phase === 'DOWN') return Math.min(s.hi - 1, s.lo + s.gallopOffset - 1);
+    return Math.floor((s.lo + s.hi) / 2);
+  }
+
+  /**
+   * Probes the ranked QB that splits the active QB's remaining slots into two halves of equal
+   * probability. Slot odds fall off geometrically with distance from the predicted slot (a
+   * Mallows-style prior), at a rate learned from how far earlier QBs landed from their predictions.
+   */
+  function weightedProbe(s) {
+    const meanDrift = (s.drift + 1) / (s.driftCount + 1);
+    const phi = Math.min(0.95, Math.max(0.05, meanDrift / (1 + meanDrift)));
+    const center = Math.min(Math.max(s.predicted, s.lo), s.hi);
+    const weights = [];
+    for (let p = s.lo; p <= s.hi; p++) weights.push(Math.pow(phi, Math.abs(p - center)));
+    const total = weights.reduce((a, b) => a + b, 0);
+    let best = s.lo;
+    let bestGap = Infinity;
+    let left = 0;
+    for (let j = s.lo; j < s.hi; j++) {
+      left += weights[j - s.lo];
+      const gap = Math.abs(left / total - 0.5);
+      if (gap < bestGap - 1e-12) {
+        bestGap = gap;
+        best = j;
+      }
+    }
+    return best;
+  }
+
+  // ---- state transitions ----
+
+  function advance(s) {
+    const x = s.order[s.pos];
+    const r = s.ranked[probeIndex(s)];
+    refreshBounds(s);
+    if (s.lo >= s.hi) return place(s, s.lo);
+    if (!knows(s, x, r)) return; // the waiting QB won a 3-way screen; ask the probe again
+    if (s.search === 'weighted' || s.phase === 'BISECT') return;
+    const up = s.below[x].includes(r);
+    s.gallopProbes++;
+    if (s.phase === 'START') {
+      s.phase = up ? 'UP' : 'DOWN';
+      s.gallopOffset = 1;
+    } else if (up !== (s.phase === 'UP') || s.gallopProbes >= MAX_GALLOP_PROBES) {
+      s.phase = 'BISECT';
+    } else {
+      s.gallopOffset *= 2;
+    }
+  }
+
+  function place(s, slot) {
+    s.drift += Math.abs(slot - s.predicted);
+    s.driftCount++;
+    s.ranked.splice(slot, 0, s.order[s.pos]);
+    s.pos++;
+    if (s.pos < s.items.length) activate(s);
+  }
+
+  /** Bounds the new active QB and aims its first probe at the slot the consensus predicts. */
+  function activate(s) {
+    const x = s.order[s.pos];
+    refreshBounds(s);
+    const predicted = s.ranked.filter((r) => r < x).length;
+    s.predicted = predicted;
+    const above = s.ranked[predicted - 1];
+    const below = s.ranked[predicted];
+    // Probe whichever predicted neighbor sits closer to this QB in the consensus.
+    s.start = below === undefined || (above !== undefined && x - above < below - x) ? predicted - 1 : predicted;
+    s.phase = 'START';
+    s.gallopOffset = 1;
+    s.gallopProbes = 0;
+    if (s.lo >= s.hi) place(s, s.lo);
+  }
+
+  /** Sets [lo, hi] to the slots the active QB can still take, given everything known so far. */
+  function refreshBounds(s) {
+    const x = s.order[s.pos];
+    let lo = 0;
+    let hi = s.ranked.length;
+    s.ranked.forEach((r, k) => {
+      if (s.below[r].includes(x)) lo = Math.max(lo, k + 1);
+      if (s.below[x].includes(r)) hi = Math.min(hi, k);
+    });
+    s.lo = lo;
+    s.hi = hi;
+  }
+
+  function addBeats(s, a, b) {
+    if (s.below[a].includes(b)) return;
+    if (s.above[a].includes(b)) throw new Error('Contradiction: ' + s.items[b] + ' already beat ' + s.items[a]);
+    const ups = [a, ...s.above[a]];
+    const downs = [b, ...s.below[b]];
+    ups.forEach((u) => downs.forEach((d) => {
+      if (!s.below[u].includes(d)) {
+        s.below[u].push(d);
+        s.above[d].push(u);
+      }
+    }));
+  }
+
+  const api = { create, prompt, answer, reorder, undo, isDone, setThreeWay, ranking, progress, estimateRemaining, knows };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.RankEngine = api;
+})(this);
+</script>
+<script>
+  const E = RankEngine;
+  const SAVE_KEY = 'qb-ranker-v1';
+  const $ = (id) => document.getElementById(id);
+  let engine = load() || E.create(QBS, { threeWay: false });
+  let lastPlaced = null;
+
+  function load() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+      return saved && saved.state && saved.state.order && saved.state.search && saved.state.items.join('|') === QBS.join('|') ? saved : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function save() {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(engine));
+  }
+
+  function pick(name) {
+    const before = new Set(E.ranking(engine));
+    E.answer(engine, name);
+    const added = E.ranking(engine).filter((n) => !before.has(n));
+    if (added.length) lastPlaced = added[added.length - 1];
+    save();
+    render();
+  }
+
+  /** Mixes up card order so the new QB is not always on the left. Same screen, same order. */
+  function shuffled(list, seed) {
+    const out = list.slice();
+    let h = seed + 1;
+    for (let i = out.length - 1; i > 0; i--) {
+      h = (h * 1103515245 + 12345) % 2147483648;
+      const j = h % (i + 1);
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
+  function render() {
+    const s = engine.state;
+    const p = E.prompt(engine);
+    $('three-way').checked = s.threeWay;
+    const prog = E.progress(engine);
+    $('s-item').textContent = prog.current + ' / ' + prog.total;
+    $('s-screens').textContent = s.screens;
+    $('s-mode').textContent = p ? p.kind + '-way' : 'done';
+    $('s-left').textContent = E.estimateRemaining(engine);
+    $('undo').disabled = engine.history.length === 0;
+    $('progress').style.width = (100 * (prog.placed - 1)) / (prog.total - 1) + '%';
+
+    const ranked = E.ranking(engine);
+    $('ranked').innerHTML = '';
+    ranked.forEach((name) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="handle">⠿</span>';
+      li.append(name);
+      li.dataset.name = name;
+      if (name === lastPlaced) li.className = 'new';
+      $('ranked').appendChild(li);
+    });
+
+    $('play').style.display = p ? '' : 'none';
+    $('done').style.display = p ? 'none' : 'block';
+    $('cards').innerHTML = '';
+    if (!p) {
+      $('final').innerHTML = ranked.map((n) => '<li>' + n + '</li>').join('');
+      return;
+    }
+    $('question').textContent = p.kind === 3 ? 'Pick the best of these three' : "Who's the better QB?";
+    shuffled(p.options, s.screens * 131 + s.pos).forEach((name, i) => {
+      const b = document.createElement('button');
+      b.className = 'card';
+      b.innerHTML = '<img alt="" src="' + QB_IMAGES[name] + '">' + name + '<small>' + (i + 1) + '</small>';
+      b.onclick = () => pick(name);
+      $('cards').appendChild(b);
+    });
+  }
+
+  // Pointer events instead of HTML5 drag and drop, so dragging works with touch too.
+  let dragged = null;
+  let spot = null;
+  const list = $('ranked');
+  function clearMarks() {
+    list.querySelectorAll('li').forEach((li) => li.classList.remove('drop-above', 'drop-below'));
+  }
+  list.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.handle')) return;
+    dragged = e.target.closest('li');
+    dragged.classList.add('dragging');
+    list.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  list.addEventListener('pointermove', (e) => {
+    if (!dragged) return;
+    const li = document.elementFromPoint(e.clientX, e.clientY)?.closest('#ranked li');
+    clearMarks();
+    spot = null;
+    if (!li || li === dragged) return;
+    const box = li.getBoundingClientRect();
+    spot = { name: li.dataset.name, below: e.clientY > box.top + box.height / 2 };
+    li.classList.add(spot.below ? 'drop-below' : 'drop-above');
+  });
+  function endDrag() {
+    if (!dragged) return;
+    const moving = dragged.dataset.name;
+    const target = spot;
+    dragged = null;
+    spot = null;
+    clearMarks();
+    if (!target) return render();
+    const order = E.ranking(engine).filter((n) => n !== moving);
+    order.splice(order.indexOf(target.name) + (target.below ? 1 : 0), 0, moving);
+    E.reorder(engine, order);
+    lastPlaced = moving;
+    save();
+    render();
+  }
+  list.addEventListener('pointerup', endDrag);
+  list.addEventListener('pointercancel', () => {
+    spot = null;
+    endDrag();
+  });
+
+  $('three-way').onchange = (e) => {
+    E.setThreeWay(engine, e.target.checked);
+    save();
+    render();
+  };
+  $('undo').onclick = () => {
+    E.undo(engine);
+    lastPlaced = null;
+    save();
+    render();
+  };
+  $('restart').onclick = () => {
+    if (!confirm('Start over and lose this ranking?')) return;
+    engine = E.create(QBS, { threeWay: engine.state.threeWay });
+    lastPlaced = null;
+    save();
+    render();
+  };
+  $('copy').onclick = () => {
+    navigator.clipboard.writeText(E.ranking(engine).map((n, i) => i + 1 + '. ' + n).join('\n'));
+    $('copy').textContent = 'Copied';
+  };
+  document.addEventListener('keydown', (e) => {
+    const p = E.prompt(engine);
+    const cards = document.querySelectorAll('.card');
+    const n = Number(e.key);
+    if (p && n >= 1 && n <= cards.length) cards[n - 1].click();
+    if (e.key === 'u' || e.key === 'U') $('undo').click();
+  });
+  render();
+</script>
+</body>
+</html>
